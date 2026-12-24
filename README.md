@@ -1,259 +1,81 @@
-# IDS568 Milestone 5 — LLM Inference Optimization
+# LLM Inference Server with Batching and Caching
 
-## Overview
+A FastAPI server for a small language model (`facebook/opt-125m`) that answers faster in two ways:
 
-This project implements an optimized LLM inference server with:
+- **Caching:** a repeated prompt gets its saved answer back without running the model.
+- **Batching:** requests that arrive together are run through the model as one group.
 
-- Dynamic request batching
-- In-memory caching with TTL and eviction
-- Performance benchmarking
-- Governance and risk analysis
-- Performance visualization
+```mermaid
+flowchart LR
+    R[Request] --> C{In cache?}
+    C -->|yes| A[Answer in about 1 ms]
+    C -->|no| B[Batcher<br/>up to 8 requests or 50 ms] --> M[OPT-125M] --> S[Save to cache] --> A2[Answer]
+```
 
-The goal is to improve latency, throughput, and resource utilization for LLM inference workloads.
+## Results
 
----
+Measured on a MacBook Air, CPU only.
 
-## Setup
+| Test | Result |
+|---|---|
+| First request (not cached) | 757 ms |
+| Same request again (cached) | 1.1 ms |
+| 10 requests at once (not cached) | 2.2 s average, 2.8 s for all 10 |
 
-### 0. Clone Repository
+Caching only helps when prompts repeat, so the gain depends on the traffic. The raw numbers are in [`benchmarks/results`](benchmarks/results). The [performance report](analysis/performance_report.md) quotes a separate run, so its numbers differ slightly.
+
+![Cached vs. uncached latency](analysis/visualizations/cold_vs_warm.png)
+![Cache hit rate over time](analysis/visualizations/hit_rate_over_time.png)
+
+## Run it
 
 ```bash
 git clone https://github.com/pujan910/llm-inference-server.git
 cd llm-inference-server
-```
-
-### 1. Install dependencies
-
-```bash
 pip install -r requirements.txt
+python -m uvicorn src.server:app --port 8000
 ```
 
-### 2. Start the server
-
-```bash
-python -m uvicorn src.server:app --host 0.0.0.0 --port 8000
-```
-
-### 3. Test it works
-
-```bash
-curl http://localhost:8000/health
-```
-
-Expected output:
-
-```json
-{"status":"ok","model":"facebook/opt-125m"}
-```
-
-### 4. Run benchmarks (open a new terminal tab first)
-
-```bash
-python benchmarks/run_benchmarks.py
-python benchmarks/load_generator.py
-```
-
----
-
-## Generate Visualizations
-
-```bash
-python analysis/visualizations/generate_charts.py
-```
-
-Generated charts:
-
-- cold_vs_warm.png
-- batching_latency.png
-- hit_rate_over_time.png
-- load_comparison.png
-
-Saved in:
-
-```
-analysis/visualizations/
-```
-
----
-
-## Configuration
-
-Edit `.env` file to change settings:
-
-- MAX_BATCH_SIZE - max requests per batch (default: 8)
-- BATCH_TIMEOUT_MS - max wait time in ms (default: 50)
-- CACHE_TTL_SECONDS - cache expiry time (default: 300)
-- CACHE_MAX_ENTRIES - max cached items (default: 1000)
-
-If `.env` is not provided, defaults from `src/config.py` are used.
-
----
-
-## API Endpoints
-
-### Health Check
-
-GET /health
-
-Returns server and model status.
-
----
-
-### Generate Text
-
-POST /generate
-
-Example:
+Then, in a second terminal:
 
 ```bash
 curl -X POST http://localhost:8000/generate \
--H "Content-Type: application/json" \
--d '{"prompt":"Explain machine learning","max_tokens":50}'
+  -H "Content-Type: application/json" \
+  -d '{"prompt": "Explain machine learning", "max_tokens": 50}'
+
+python benchmarks/run_benchmarks.py    # latency, batching and cache tests
+python benchmarks/load_generator.py    # low, medium and high load
 ```
 
----
+| Endpoint | What it returns |
+|---|---|
+| `POST /generate` | Generated text |
+| `GET /stats` | Cache hit rate, batch sizes, CPU and memory |
+| `GET /health` | Server and model status |
 
-### Metrics
+## Settings
 
-GET /stats
+Set these in a `.env` file. The defaults are in `src/config.py`.
 
-Returns:
+| Setting | Default | Meaning |
+|---|---|---|
+| `MAX_BATCH_SIZE` | 8 | Most requests in one batch |
+| `BATCH_TIMEOUT_MS` | 50 | Longest wait for a batch to fill |
+| `CACHE_TTL_SECONDS` | 300 | How long an answer stays cached |
+| `CACHE_MAX_ENTRIES` | 1000 | Most answers kept |
 
-- Cache hit rate
-- Batch size metrics
-- CPU usage
-- Memory usage
-- Request counts
+## Files
 
----
+| Path | What it does |
+|---|---|
+| `src/server.py` | API and request flow |
+| `src/batching.py` | Groups requests by size or time limit |
+| `src/caching.py` | Cache with expiry, a size limit and hashed keys |
+| `benchmarks/` | Benchmark scripts and saved results |
+| `analysis/` | [Performance report](analysis/performance_report.md) and [governance memo](analysis/governance_memo.md) on privacy and cache risks |
 
-## Benchmark Outputs
+## See also
 
-Benchmark results saved to:
+[llm-monitoring-governance](https://github.com/pujan910/llm-monitoring-governance) adds monitoring, drift checks and a risk review to this server.
 
-```
-benchmarks/results/
-```
-
-Includes:
-
-- cold_vs_warm.json
-- batching.json
-- hit_rate.json
-- low_load.json
-- medium_load.json
-- high_load.json
-
----
-
-## Project Structure
-
-```
-src/
- ├── server.py
- ├── batching.py
- ├── caching.py
- └── config.py
-
-benchmarks/
- ├── run_benchmarks.py
- ├── load_generator.py
- └── results/
-
-analysis/
- ├── performance_report.pdf
- ├── governance_memo.pdf
- └── visualizations/
-```
-
----
-
-## Optimization Features
-
-### Dynamic Batching
-
-- Hybrid timeout + size batching
-- Async queue processing
-- Executor-based model execution
-
-Improves throughput under load.
-
----
-
-### Caching
-
-- SHA-256 hashed keys
-- TTL expiration
-- Max-entry eviction
-- Thread-safe access
-
-Improves latency for repeated requests.
-
----
-
-## Performance Improvements
-
-Observed improvements:
-
-- Cold request: ~700ms
-- Warm cache: ~1ms
-- Cache hit rate: ~70%
-- Increased throughput under concurrent load
-
----
-
-## Governance Considerations
-
-- Prompt privacy protection
-- Hash-based cache keys
-- TTL-based retention
-- Risk mitigation strategies
-
-See:
-
-```
-analysis/governance_memo.pdf
-```
-
----
-
-## Performance Analysis
-
-Detailed benchmarking and analysis available in:
-
-```
-analysis/performance_report.pdf
-```
-
----
-
-## Requirements
-
-- Python 3.9+
-- FastAPI
-- Transformers
-- PyTorch
-- Uvicorn
-- Matplotlib
-
-Install using:
-
-```bash
-pip install -r requirements.txt
-```
-
----
-
-## Submission
-
-Repository includes:
-
-- Dynamic batching implementation
-- Cache optimization
-- Benchmarking scripts
-- Performance analysis
-- Governance memo
-- Visualization charts
-
----
+*Built for a graduate MLOps course at the University of Illinois Chicago.*
