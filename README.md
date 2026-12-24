@@ -1,5 +1,7 @@
 # LLM Inference Server with Batching and Caching
 
+📅 **April 2026** (class project) · tidied for GitHub in December 2026
+
 A FastAPI server for a small language model (`facebook/opt-125m`) that answers faster in two ways:
 
 - **Caching:** a repeated prompt gets its saved answer back without running the model.
@@ -21,6 +23,8 @@ Measured on a MacBook Air, CPU only.
 | First request (not cached) | 757 ms |
 | Same request again (cached) | 1.1 ms |
 | 10 requests at once (not cached) | 2.2 s average, 2.8 s for all 10 |
+
+**Under load it matters more.** In a later test of about 200 requests, uncached answers took about 3,350 ms (median) and cached ones about 25 ms. Those two are read off a [monitoring dashboard](https://github.com/pujan910/llm-monitoring-governance), which estimates the median from time ranges. The table above times single requests directly.
 
 Caching only helps when prompts repeat, so the gain depends on the traffic. The raw numbers are in [`benchmarks/results`](benchmarks/results). The [performance report](analysis/performance_report.md) quotes a separate run, so its numbers differ slightly.
 
